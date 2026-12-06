@@ -2,7 +2,9 @@
 import csv
 import io
 import json
+import os
 import re
+import urllib.request
 from datetime import date, timedelta
 from urllib.parse import quote
 
@@ -77,11 +79,94 @@ def learn_vehicle(vid):
                 VALUES(?,?,?,?,?,?,'atelier',?,?)""", (pref, *vals, f"Appris du véhicule {v['plate']}", g.user["id"] if g.get("user") else None))
 
 
+# --------------------------------------------------------------------------- #
+#  Décodage en ligne (base publique NHTSA vPIC) : modèle, série, moteur, cylindrée…
+# --------------------------------------------------------------------------- #
+NHTSA = "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/{}?format=json"
+FUEL_FR = {"gasoline": "Essence", "diesel": "Diesel", "electric": "Électrique", "flexible fuel vehicle (ffv)": "Essence",
+           "liquefied petroleum gas (propane or lpg)": "GPL", "compressed natural gas (cng)": "GNV"}
+_MEM = {}
+
+
+def _online_enabled():
+    return os.environ.get("EAGLE_ONLINE_DECODE", "1") != "0"
+
+
+def online_lookup(vin):
+    """Interroge la base NHTSA (gratuite, sans clé). Résultat mis en cache en base. None si indisponible."""
+    if not _online_enabled() or len(vin) != 17:
+        return None
+    if vin in _MEM:
+        return _MEM[vin]
+    row = D.one("SELECT data FROM vin_cache WHERE vin=?", (vin,))
+    if row:
+        _MEM[vin] = json.loads(row["data"])
+        return _MEM[vin]
+    try:
+        req = urllib.request.Request(NHTSA.format(vin), headers={"User-Agent": "EagleServices/1.0"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            raw = json.loads(r.read().decode("utf-8"))["Results"][0]
+    except Exception:
+        return None
+    g_ = lambda k: (raw.get(k) or "").strip() or None   # noqa: E731
+    errs = {c.strip() for c in (g_("ErrorCode") or "").split(",") if c.strip()}
+    disp = g_("DisplacementL")
+    try:
+        disp = f"{float(disp):.1f} L" if disp else None
+    except ValueError:
+        pass
+    series = g_("Series")
+    code = None
+    if series:
+        m = re.match(r"^([A-Z]{2,4}\d{2,3}[A-Z]?)\b", series.split("/")[0].strip())
+        code = m.group(1) if m else None
+    out = dict(source="NHTSA vPIC", make=(g_("Make") or "").title() or None, model=g_("Model"), series=series, model_code=code,
+               trim=g_("Trim"), year=int(g_("ModelYear")) if (g_("ModelYear") or "").isdigit() else None,
+               engine_code=g_("EngineModel"), displacement=disp, cylinders=g_("EngineCylinders"),
+               fuel=FUEL_FR.get((g_("FuelTypePrimary") or "").lower(), g_("FuelTypePrimary")), body=g_("BodyClass"),
+               drive=g_("DriveType"), transmission=g_("TransmissionStyle"), power=g_("EngineHP"),
+               plant=", ".join(x for x in (g_("PlantCity"), g_("PlantCountry")) if x) or None,
+               # 14 = caractères non décodables, 5 = VIN incohérent : détails moteur peu fiables
+               reliable=not ({"5", "14"} & errs), found=bool(g_("Model")))
+    if out["make"]:
+        D.ex("INSERT INTO vin_cache(vin, data) VALUES(?,?) ON CONFLICT(vin) DO NOTHING", (vin, json.dumps(out, ensure_ascii=False)))
+    _MEM[vin] = out
+    return out
+
+
+def enrich_online(decoded):
+    """Complète le décodage hors ligne avec la base en ligne, sans écraser ce que l'atelier a appris."""
+    if not decoded or decoded.get("kind") != "vin" or not decoded.get("valid"):
+        return decoded
+    on = online_lookup(decoded["normalized"])
+    if not on or not on.get("found"):
+        return decoded
+    decoded["online"] = on
+    learned = bool(decoded.get("match"))
+    if not decoded.get("brand") and on["make"]:
+        decoded["brand"] = on["make"]
+    if not decoded.get("model") and on["model"]:
+        decoded["model"] = on["model"]
+    if not decoded.get("year") and on["year"]:
+        decoded["year"] = on["year"]
+    if not learned:
+        if not decoded.get("model_code") and on["model_code"]:
+            decoded["model_code"] = on["model_code"]
+        if on["reliable"]:
+            if not decoded.get("engine_code") and on["engine_code"]:
+                decoded["engine_code"] = on["engine_code"]
+            if not decoded.get("fuel") and on["fuel"] in ("Essence", "Diesel", "Hybride", "Électrique", "GPL"):
+                decoded["fuel"] = on["fuel"]
+        else:
+            decoded["warnings"].append("Décodage en ligne partiel : moteur et carburant à confirmer sur la plaque constructeur.")
+    return decoded
+
+
 @bp.get("/api/vin/decode")
 @need_any("parts.read", "vehicles.read")
 def vin_decode():
     vin = request.args.get("vin", "")
-    out = T.decode(vin, _models())
+    out = enrich_online(T.decode(vin, _models()))
     same = D.q("""SELECT v.id, v.plate, v.brand, v.model, v.year, c.name client_name FROM vehicles v JOIN clients c ON c.id=v.client_id
                   WHERE v.deleted_at IS NULL AND REPLACE(REPLACE(UPPER(v.vin),' ',''),'-','')=? LIMIT 3""", (_norm(vin),)) if vin else []
     out["fleet"] = same
@@ -209,7 +294,7 @@ def vehicle_profile(args):
                  year=v["year"], vin=v["vin"], fuel=v["fuel"], vehicle_has=dict(model_code=bool(v["model_code"]), engine_code=bool(v["engine_code"])))
     vin = args.get("vin") or p["vin"]
     if vin:
-        decoded = T.decode(vin, _models())
+        decoded = enrich_online(T.decode(vin, _models()))
         p["vin"] = decoded["normalized"]
         for k in ("brand", "model", "model_code", "engine_code", "fuel"):
             if not p.get(k) and decoded.get(k):
@@ -360,8 +445,15 @@ def fleet_history(p, exclude_vid=None):
 
 def external_links(p):
     links = []
-    if p.get("vin") and len(_norm(p["vin"])) >= 10:
-        links.append(dict(label="Catalogue en ligne par VIN (Partsouq)", url=f"https://partsouq.com/en/search/all?q={quote(_norm(p['vin']))}"))
+    vin = _norm(p.get("vin"))
+    brand = (p.get("brand") or "").lower()
+    if vin and len(vin) == 17 and brand in ("toyota", "lexus"):
+        links.append(dict(label=f"Catalogue constructeur {p['brand']} — schémas et références exactes (Partsouq)",
+                          url=f"https://partsouq.com/en/catalog/{brand}/search/{quote(vin)}"))
+    if vin and len(vin) >= 10:
+        links.append(dict(label="Catalogue en ligne par VIN, toutes marques (Partsouq)", url=f"https://partsouq.com/en/search/all?q={quote(vin)}"))
+    if vin and len(vin) == 17:
+        links.append(dict(label="Fiche technique complète du VIN (NHTSA)", url=f"https://vpic.nhtsa.dot.gov/decoder/Decoder?VIN={quote(vin)}"))
     q = " ".join(x for x in (p.get("brand"), p.get("model"), p.get("model_code"), p.get("engine_code")) if x)
     if q:
         links.append(dict(label=f"Recherche web : pièces {q}", url=f"https://www.google.com/search?q={quote(q + ' pièces référence')}"))

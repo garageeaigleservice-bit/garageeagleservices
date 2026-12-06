@@ -10,8 +10,10 @@ def test_vin_checkdigit_and_year():
 
 
 def test_vin_rejects_forbidden_letters():
-    d = T.decode("JTEBUOFJ10K12345X")
-    assert not d["valid"] and "I, O ou Q" in d["warnings"][0]
+    d = T.decode("JTEBUOFJ10K12345X")      # O saisi à la place de 0 : corrigé et signalé
+    assert d["valid"] and d["normalized"] == "JTEBU0FJ10K12345X" and "I, O ni Q" in d["warnings"][0]
+    d = T.decode("JTEBU0FJ10K12345")        # 16 caractères : invalide
+    assert not d["valid"]
 
 
 def test_japanese_frame_number():
@@ -118,3 +120,46 @@ def test_csv_import(admin):
     assert r["created"] == 1 and r["updated"] == 1 and r["fitments"] == 2 and len(r["errors"]) == 1
     res = admin.get("/api/parts/search?vin=GDJ150-0012345").json["results"]
     assert any(x["oem_ref"] == "IMP-1" and x["level"] == "exacte" for x in res)
+
+
+def test_vin_typo_autocorrected():
+    d = T.decode("JTEBD9EJXOKO17499", [])
+    assert d["valid"] and d["normalized"] == "JTEBD9EJX0K017499" and d.get("corrected")
+
+
+def test_online_decode_enriches(admin, monkeypatch):
+    import io, json as _j
+    from server import api_tech
+    payload = {"Results": [{"Make": "TOYOTA", "Model": "RAV4", "Series": "ASA44L/ASA42L/AVA44L", "EngineModel": "2AZ-FE",
+                            "DisplacementL": "2.4", "EngineCylinders": "4", "FuelTypePrimary": "Gasoline", "ModelYear": "",
+                            "BodyClass": "Sport Utility Vehicle (SUV)", "DriveType": "4x2", "ErrorCode": "1,11,400"}]}
+    calls = []
+
+    def fake(req, timeout=0):
+        calls.append(req.full_url)
+        return io.BytesIO(_j.dumps(payload).encode())
+    monkeypatch.setenv("EAGLE_ONLINE_DECODE", "1")
+    monkeypatch.setattr(api_tech.urllib.request, "urlopen", fake)
+    api_tech._MEM.clear()
+    r = admin.get("/api/vin/decode?vin=JTMZD9EV80J009981")
+    assert r.status_code == 200, r.json
+    d = r.json
+    assert d["brand"] == "Toyota" and d["model"] == "RAV4" and d["model_code"] == "ASA44L" and d["engine_code"] == "2AZ-FE"
+    assert d["fuel"] == "Essence" and d["online"]["displacement"] == "2.4 L"
+    api_tech._MEM.clear()
+    admin.get("/api/vin/decode?vin=JTMZD9EV80J009981")   # 2e appel : servi par le cache en base
+    assert len(calls) == 1
+    s = admin.get("/api/parts/search?vin=JTMZD9EV80J009981").json
+    assert s["profile"]["model"] == "RAV4" and any("partsouq.com/en/catalog/toyota" in x["url"] for x in s["external"])
+
+
+def test_online_decode_unavailable_is_silent(admin, monkeypatch):
+    from server import api_tech
+
+    def boom(req, timeout=0):
+        raise OSError("hors ligne")
+    monkeypatch.setenv("EAGLE_ONLINE_DECODE", "1")
+    monkeypatch.setattr(api_tech.urllib.request, "urlopen", boom)
+    api_tech._MEM.clear()
+    r = admin.get("/api/vin/decode?vin=JTEBD9EJX0K017499")
+    assert r.status_code == 200 and r.json["brand"] == "Toyota" and "online" not in r.json

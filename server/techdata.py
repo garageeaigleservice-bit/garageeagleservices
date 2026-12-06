@@ -582,6 +582,13 @@ def decode(raw, models=None):
     """Décode un VIN 17 caractères ou un numéro de châssis japonais (ex. KUN25-0123456).
     `models` : entrées de la table vehicle_models (base + apprentissage atelier)."""
     s = _clean_vin(raw)
+    fixed = None
+    if len(s) == 17 and re.search(r"[IOQ]", s):   # erreurs de saisie fréquentes : O/Q → 0, I → 1
+        fixed = s.translate(str.maketrans({"O": "0", "Q": "0", "I": "1"}))
+        if re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", fixed):
+            s = fixed
+        else:
+            fixed = None
     models = models if models is not None else [dict(code_prefix=m[0], brand=m[1], model=m[2], generation=m[3], year_from=m[4], year_to=m[5],
                                                          engine_code=m[6], fuel=m[7], vin_prefix=None, source="base") for m in MODEL_CODES]
     out = dict(input=raw, normalized=s, kind=None, valid=False, warnings=[], brand=None, country=None, year=None,
@@ -589,6 +596,9 @@ def decode(raw, models=None):
     if not s:
         out["warnings"].append("Numéro vide")
         return out
+    if fixed:
+        out["warnings"].append(f"Saisie corrigée : un VIN ne contient jamais I, O ni Q (lu {fixed}).")
+        out["corrected"] = True
     if len(s) == 17 and re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", s):
         out.update(kind="vin", wmi=s[:3], vds=s[3:9], vis=s[9:], serial=s[11:], plant=s[10])
         out["brand"] = WMI.get(s[:3]) or WMI.get(s[:2])

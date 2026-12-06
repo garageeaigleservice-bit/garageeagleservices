@@ -2,6 +2,7 @@ import os, sys, pathlib, tempfile
 _tmp = tempfile.mkdtemp(prefix="eagle-test-")
 os.environ["EAGLE_DATA"] = _tmp
 os.environ["EAGLE_NO_WORKER"] = "1"
+os.environ["EAGLE_ONLINE_DECODE"] = "0"
 os.environ["EAGLE_ADMIN_PASSWORD"] = "Admin@Test2026x"
 os.environ["EAGLE_SECRET"] = "test-secret-" + "x" * 32
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))

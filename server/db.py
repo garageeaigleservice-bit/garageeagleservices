@@ -398,6 +398,7 @@ CREATE TABLE IF NOT EXISTS part_fitments(
   last_vehicle_id INTEGER REFERENCES vehicles(id), created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS ix_fit_part ON part_fitments(part_id);
 CREATE INDEX IF NOT EXISTS ix_fit_code ON part_fitments(model_code);
+CREATE TABLE IF NOT EXISTS vin_cache(vin TEXT PRIMARY KEY, data TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 
 CREATE INDEX IF NOT EXISTS ix_vehicles_client ON vehicles(client_id);
 CREATE INDEX IF NOT EXISTS ix_wo_status ON work_orders(status);
