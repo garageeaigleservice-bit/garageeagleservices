@@ -178,6 +178,10 @@
     $$('#sbnav a.nav-item').forEach((a) => a.classList.toggle('active', a.dataset.route === r.name));
     const act = $('#sbnav a.nav-item.active'); const sub = act && act.closest('.nav-sub'); if (sub) { const b = $(`[data-group="${sub.dataset.sub}"]`); if (b && !b.classList.contains('open')) toggleGroup(sub.dataset.sub, true); }
     setTimeout(moveInd, 30);
+    if (!page && navItem) {   // page connue du menu mais script absent : ancienne version en cache → rechargement unique
+      let tried = null; try { tried = sessionStorage.getItem('eagle-reload'); } catch { /* */ }
+      if (tried !== location.hash) { try { sessionStorage.setItem('eagle-reload', location.hash); } catch { /* */ } view.innerHTML = E.empty('refresh', 'Mise à jour…', 'Chargement de la nouvelle version.').s; location.reload(); return; }
+    }
     if (!page || (!navItem && !public_)) { view.innerHTML = E.empty(page ? 'lock' : 'search', page ? 'Accès non autorisé' : 'Page introuvable', page ? 'Votre rôle ne permet pas d’ouvrir cette page.' : 'Cette page n’existe pas.').s; return; }
     view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); window.scrollTo({ top: 0 });
     try { await page(view, r); } catch (e) { console.error(e); view.innerHTML = E.empty('warn', 'Une erreur est survenue', e.message || 'Erreur inattendue').s; }

@@ -1,5 +1,6 @@
 """EAGLE SERVICES — fabrique de l'application Flask."""
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -125,9 +126,25 @@ def create_app(background=True):
         return resp
 
     # ---- interface web (SPA / PWA) ---------------------------------------- #
+    # index.html : scripts et styles versionnés (?v=…) pour qu'une mise à jour ne laisse jamais d'anciens fichiers en cache
+    def _version():
+        sha = os.environ.get("VERCEL_GIT_COMMIT_SHA") or os.environ.get("VERCEL_DEPLOYMENT_ID")
+        if sha:
+            return sha[:10]
+        import hashlib
+        h = hashlib.sha1()
+        for f in sorted(STATIC.rglob("*.js")) + sorted(STATIC.rglob("*.css")):
+            h.update(f.read_bytes())
+        return h.hexdigest()[:10]
+    ver = _version()
+    index_html = re.sub(r'((?:src|href)="/static/[^"?]+\.(?:js|css))"', rf'\1?v={ver}"', (STATIC / "index.html").read_text(encoding="utf-8"))
+
     @app.get("/")
     def index():
-        return send_from_directory(STATIC, "index.html")
+        r = Response(index_html, mimetype="text/html")
+        r.headers["Cache-Control"] = "no-cache"
+        r.headers["ETag"] = f'"{ver}"'
+        return r
 
     @app.get("/static/<path:path>")
     def static_files(path):
