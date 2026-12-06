@@ -296,6 +296,8 @@ def vehicle_profile(args):
     if vin:
         decoded = enrich_online(T.decode(vin, _models()))
         p["vin"] = decoded["normalized"]
+        if decoded.get("kind") == "frame":
+            p["frame"] = re.sub(r"\s+", "-", (vin or "").strip().upper())
         for k in ("brand", "model", "model_code", "engine_code", "fuel"):
             if not p.get(k) and decoded.get(k):
                 p[k] = decoded[k]
@@ -444,20 +446,65 @@ def fleet_history(p, exclude_vid=None):
 
 
 def external_links(p):
+    """Catalogues d'origine (EPC) en ligne : schémas éclatés et références exactes pour la plupart des marques."""
     links = []
     vin = _norm(p.get("vin"))
-    brand = (p.get("brand") or "").lower()
-    if vin and len(vin) == 17 and brand in ("toyota", "lexus"):
-        links.append(dict(label=f"Catalogue constructeur {p['brand']} — schémas et références exactes (Partsouq)",
-                          url=f"https://partsouq.com/en/catalog/{brand}/search/{quote(vin)}"))
-    if vin and len(vin) >= 10:
-        links.append(dict(label="Catalogue en ligne par VIN, toutes marques (Partsouq)", url=f"https://partsouq.com/en/search/all?q={quote(vin)}"))
+    brand = (p.get("brand") or "").strip()
+    frame = p.get("frame")
     if vin and len(vin) == 17:
-        links.append(dict(label="Fiche technique complète du VIN (NHTSA)", url=f"https://vpic.nhtsa.dot.gov/decoder/Decoder?VIN={quote(vin)}"))
-    q = " ".join(x for x in (p.get("brand"), p.get("model"), p.get("model_code"), p.get("engine_code")) if x)
+        links.append(dict(kind="epc", label=f"Catalogue d'origine{' ' + brand if brand else ''} par VIN — schémas et références exactes",
+                          source="Partsouq · 60+ marques", url=f"https://partsouq.com/en/catalogs/vin/{quote(vin)}/"))
+        if brand.lower() in ("toyota", "lexus"):
+            links.append(dict(kind="epc", label=f"Catalogue {brand} (recherche par VIN)", source="Partsouq",
+                              url=f"https://partsouq.com/en/catalog/{brand.lower()}/search/{quote(vin)}"))
+        links.append(dict(kind="info", label="Fiche technique complète du VIN", source="NHTSA vPIC",
+                          url=f"https://vpic.nhtsa.dot.gov/decoder/Decoder?VIN={quote(vin)}"))
+    elif frame or (vin and len(vin) >= 8):
+        links.append(dict(kind="epc", label="Catalogue d'origine par numéro de châssis", source="Partsouq",
+                          url=f"https://partsouq.com/en/search/all?q={quote(frame or vin)}"))
+    links.append(dict(kind="epc", label="Catalogues constructeurs illustrés (70 marques)", source="7zap", url="https://7zap.com/en/catalog/cars/"))
+    q = " ".join(x for x in (brand, p.get("model"), p.get("model_code"), p.get("engine_code")) if x)
     if q:
-        links.append(dict(label=f"Recherche web : pièces {q}", url=f"https://www.google.com/search?q={quote(q + ' pièces référence')}"))
+        links.append(dict(kind="web", label=f"Recherche web : pièces {q}", source="Google", url=f"https://www.google.com/search?q={quote(q + ' pièces référence OEM')}"))
     return links
+
+
+PART_QUICK = {"oem_ref": F(req=True, max=40), "name": F(req=True, max=160), "category": F(max=40), "part_brand": F(max=60),
+              "stock_item_id": F("int"), "notes": F(max=500), "scope": F(choices=["vin", "code", "model"]),
+              "brand": F(max=60), "model": F(max=80), "model_code": F(max=20), "engine_code": F(max=20), "vin": F(max=24),
+              "year_from": F("int", min=1950), "year_to": F("int", min=1950), "position": F(max=80), "qty": F("float", min=0)}
+
+
+@bp.post("/api/parts/quick")
+@need("parts.write")
+def parts_quick():
+    """Ajoute au catalogue une référence trouvée (catalogue constructeur) avec sa compatibilité pour ce véhicule."""
+    d = clean(request.get_json(silent=True), PART_QUICK)
+    ref = _code(d["oem_ref"]).upper()
+    part = D.one("SELECT * FROM parts WHERE deleted_at IS NULL AND UPPER(REPLACE(oem_ref,' ',''))=?", (ref.replace(" ", ""),))
+    created = False
+    if not part:
+        pid = D.ex("INSERT INTO parts(oem_ref,name,category,part_brand,stock_item_id,notes,created_by) VALUES(?,?,?,?,?,?,?)",
+                   (ref, d["name"], d.get("category"), d.get("part_brand") or d.get("brand"), d.get("stock_item_id"), d.get("notes"), g.user["id"]))
+        created = True
+    else:
+        pid = part["id"]
+    scope = d.get("scope") or ("vin" if d.get("vin") and len(_norm(d["vin"])) == 17 else "code" if d.get("model_code") else "model")
+    fit = dict(brand=d.get("brand"), model=d.get("model"), year_from=d.get("year_from"), year_to=d.get("year_to"),
+               position=d.get("position"), qty=d.get("qty"), source="catalogue")
+    if scope == "vin":
+        fit["vin_prefix"] = _norm(d.get("vin"))[:8]
+    if scope in ("vin", "code"):
+        fit["model_code"], fit["engine_code"] = d.get("model_code"), d.get("engine_code")
+    fit = _fit_clean({k: v for k, v in fit.items() if v not in (None, "")})
+    dup = D.one("""SELECT id FROM part_fitments WHERE part_id=? AND COALESCE(vin_prefix,'')=? AND COALESCE(model_code,'')=?
+                   AND COALESCE(engine_code,'')=? AND COALESCE(model,'')=?""",
+                (pid, fit.get("vin_prefix") or "", fit.get("model_code") or "", fit.get("engine_code") or "", fit.get("model") or ""))
+    if not dup:
+        cols = list(fit) + ["part_id", "created_by"]
+        D.ex(f"INSERT INTO part_fitments({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [*fit.values(), pid, g.user["id"]])
+    audit("part_quick_added", "parts", pid, {"ref": ref, "scope": scope, "created": created})
+    return {"id": pid, "created": created, "fitment_added": not dup}, 201
 
 
 @bp.get("/api/parts/search")

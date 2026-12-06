@@ -335,6 +335,22 @@
       { name: 'year_from', label: 'Année début', type: 'number' }, { name: 'year_to', label: 'Année fin', type: 'number' }, { name: 'fuel', label: 'Carburant', type: 'select', options: ['Essence', 'Diesel', 'Hybride', 'Électrique', 'GPL'] }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
     onSubmit: (d) => E.api(v.id ? `/api/vmodels/${v.id}` : '/api/vmodels', { method: v.id ? 'PUT' : 'POST', body: d }) });
 
+  /* référence relevée dans un catalogue constructeur → catalogue de l'atelier, compatible avec ce véhicule */
+  const quickAdd = (pf, after) => {
+    const vin17 = pf.vin && pf.vin.length === 17;
+    const veh = [pf.brand, pf.model, pf.model_code, pf.engine_code].filter(Boolean).join(' · ') || 'ce véhicule';
+    const scopes = [vin17 && ['vin', `Exacte : VIN commençant par ${pf.vin.slice(0, 8)}…`], pf.model_code && ['code', `Même code modèle ${pf.model_code}${pf.engine_code ? ' + moteur ' + pf.engine_code : ''}`], pf.model && ['model', `Tout ${pf.brand || ''} ${pf.model}`]].filter(Boolean);
+    E.form({ title: 'Ajouter une référence constructeur', width: 720, values: { scope: scopes.length ? scopes[0][0] : 'model', part_brand: pf.brand || '' },
+      bodyTop: html`<div class="small muted" style="margin-bottom:10px">${icon('car', 13)} Compatibilité enregistrée pour <b>${veh}</b>. Si la référence existe déjà au catalogue, seule la compatibilité est ajoutée.</div>`,
+      fields: [{ name: 'oem_ref', label: 'Référence constructeur (OEM)', req: true, placeholder: 'ex. 04465-0K290' }, { name: 'name', label: 'Désignation', req: true, placeholder: 'Plaquettes de frein avant' },
+        { name: 'category', label: 'Catégorie', type: 'select', options: (META && META.categories) || [] }, { name: 'part_brand', label: 'Marque de la pièce' },
+        { name: 'scope', label: 'Compatibilité', type: 'select', req: true, options: scopes.length ? scopes : [['model', 'Ce modèle']], wide: true },
+        { name: 'position', label: 'Position', placeholder: 'Avant, arrière gauche…' }, { name: 'qty', label: 'Quantité par véhicule', type: 'number', min: 0 },
+        { name: 'stock_item_id', label: 'Article de stock lié (facultatif)', type: 'lookup', lookup: 'stock', wide: true }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
+      onSubmit: (d) => E.api('/api/parts/quick', { method: 'POST', body: { ...d, brand: pf.brand, model: pf.model, model_code: pf.model_code, engine_code: pf.engine_code, vin: pf.vin, year_from: pf.year || undefined, year_to: pf.year || undefined } }),
+      after: (r) => { E.toast(r.created ? 'Référence ajoutée au catalogue' : 'Compatibilité ajoutée à la référence existante'); META = null; (after || (() => {}))(r); } });
+  };
+
   E.pages.parts = async (el, r) => {
     await partsMeta();
     const canW = E.can('parts.write');
@@ -387,7 +403,9 @@
           ${dc && dc.kind === 'vin' && dc.valid && !dc.match && pf.brand && pf.model && E.can('parts.write') ? html`<button class="btn sm" id="learnv" style="margin-top:10px">${icon('plus', 14)} Mémoriser ce modèle pour les VIN ${dc.normalized.slice(0, 8)}…</button>` : ''}
           ${pf.vehicle_id ? html`<div class="small" style="margin-top:10px">${icon('link', 13)} Véhicule du parc : <a href="#/vehicles/${pf.vehicle_id}"><b>${pf.plate}</b></a></div>` : ''}
           ${pf.vehicle_id && pf.vehicle_has && E.can('vehicles.write') && dc && ((dc.model_code && !pf.vehicle_has.model_code) || (dc.engine_code && !pf.vehicle_has.engine_code)) ? html`<button class="btn sm" id="savev" style="margin-top:10px">${icon('check', 14)} Enregistrer code modèle / moteur sur ${pf.plate}</button>` : ''}
-          ${external.length ? html`<div class="sb-label" style="padding:0;margin:14px 0 6px">Sources externes</div>${external.map((x) => html`<a class="list-row" href="${x.url}" target="_blank" rel="noopener noreferrer" style="padding:6px 0;color:inherit;text-decoration:none">${icon('ext', 15)}<span class="small grow">${x.label}</span></a>`)}<div class="small muted">Ouvre un site tiers dans un nouvel onglet (connexion Internet requise).</div>` : ''}
+          ${external.length ? html`<div class="sb-label" style="padding:0;margin:14px 0 6px">Catalogues constructeur — références exactes</div>${external.map((x) => html`<a class="list-row" href="${x.url}" target="_blank" rel="noopener noreferrer" style="padding:7px 0;color:inherit;text-decoration:none">${icon(x.kind === 'epc' ? 'layers' : x.kind === 'info' ? 'info' : 'ext', 15)}<span class="small grow"><b>${x.label}</b>${x.source ? html`<span class="muted"> · ${x.source}</span>` : ''}</span>${icon('ext', 13)}</a>`)}
+            <div class="small muted">Ouvre le catalogue d'origine du constructeur dans un nouvel onglet : choisissez le groupe (freinage, filtration…), relevez la référence, puis ajoutez-la ici.</div>
+            ${E.can('parts.write') ? html`<button class="btn sm primary" id="qadd" style="margin-top:10px;width:100%">${icon('plus', 14)} Ajouter une référence trouvée</button>` : ''}` : ''}
         </div>
         <div>
           <div class="card" style="margin-bottom:12px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><div class="search" style="flex:1;min-width:200px">${icon('search', 16)}<input class="input" id="pq" placeholder="Filtrer : filtre, plaquette, référence…" value="${q}"></div>
@@ -401,6 +419,7 @@
             ${history.map((h) => html`<div class="list-row"><span class="dotico ok">${icon('check', 15)}</span><div class="grow"><b>${h.name}</b><div class="small muted">${h.sku || ''} · ${h.uses} utilisation(s) sur ${h.vehicles} véhicule(s) · dernière le ${E.date(h.last_used)}</div></div>${h.in_catalog ? html`<span class="tag">au catalogue</span>` : ''}<span class="small ${h.stock_qty > 0 ? '' : 'muted'}">${h.stock_qty > 0 ? `${h.stock_qty} en stock` : 'rupture'}</span></div>`)}</div>` : ''}
         </div></div>`.s;
       if (dc && dc.corrected) vin.value = dc.normalized;
+      const qa = $('#qadd', res); qa && qa.addEventListener('click', () => quickAdd(pf, run));
       const lv = $('#learnv', res); lv && lv.addEventListener('click', () => E.vmodelForm({ brand: pf.brand, model: pf.model, vin_prefix: dc.normalized.slice(0, 8), code_prefix: pf.model_code || '', engine_code: pf.engine_code || '', fuel: pf.fuel || '', year_from: pf.year || '', year_to: pf.year || '' }, () => { E.toast('Modèle mémorisé : les prochains VIN identiques seront reconnus'); run(); }));
       const pq = $('#pq', res); pq && pq.addEventListener('input', E.debounce(() => { q = pq.value.trim(); run(); }, 350));
       const sv = $('#savev', res); sv && sv.addEventListener('click', () => E.busy(sv, async () => { try { await E.api(`/api/vehicles/${pf.vehicle_id}`, { method: 'PUT', body: { model_code: (!pf.vehicle_has.model_code && dc.model_code) || undefined, engine_code: (!pf.vehicle_has.engine_code && dc.engine_code) || undefined } }); E.toast('Véhicule mis à jour'); run(); } catch (e) { E.error(e); } }));

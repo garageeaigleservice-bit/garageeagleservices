@@ -163,3 +163,26 @@ def test_online_decode_unavailable_is_silent(admin, monkeypatch):
     api_tech._MEM.clear()
     r = admin.get("/api/vin/decode?vin=JTEBD9EJX0K017499")
     assert r.status_code == 200 and r.json["brand"] == "Toyota" and "online" not in r.json
+
+
+def test_wmi_all_brands_and_brand_split():
+    assert T.decode("WDB9066331S123456")["brand"] == "Mercedes-Benz"
+    assert T.decode("LGWEF4A51KF123456")["brand"].startswith("Great Wall")
+    d = T.decode("MR0HA3CD5J0123456", [])
+    assert d["brand"] == "Toyota" and d["assembly"] == "Thaïlande"
+
+
+def test_quick_add_reference_with_exact_fitment(admin):
+    vin = "WDB9066331S765432"
+    body = {"oem_ref": "A 000 420 18 20", "name": "Plaquettes avant Sprinter", "category": "Freinage", "scope": "vin",
+            "brand": "Mercedes-Benz", "model": "Sprinter", "vin": vin}
+    r = admin.post("/api/parts/quick", body)
+    assert r.status_code == 201 and r.json["created"], r.json
+    r2 = admin.post("/api/parts/quick", body)                    # même référence, même véhicule : pas de doublon
+    assert r2.status_code == 201 and not r2.json["created"] and not r2.json["fitment_added"]
+    s = admin.get(f"/api/parts/search?vin={vin}").json
+    hit = [x for x in s["results"] if x["id"] == r.json["id"]]
+    assert hit and hit[0]["level"] == "exacte"
+    assert any("partsouq.com/en/catalogs/vin/" + vin in x["url"] for x in s["external"])
+    other = admin.get("/api/parts/search?vin=WDB9066331S000001").json   # même préfixe VIN → exacte aussi
+    assert any(x["id"] == r.json["id"] and x["level"] == "exacte" for x in other["results"])

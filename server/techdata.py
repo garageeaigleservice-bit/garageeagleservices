@@ -569,6 +569,73 @@ def model_year(ch, ref_year=None):
     return base
 
 
+# Base étendue des constructeurs (WMI = 3 premiers caractères du VIN) — toutes marques courantes.
+# Format « Marque (pays d'assemblage) » ; le décodeur sépare marque et pays.
+WMI.update({
+    # Japon
+    "JA3": "Mitsubishi", "JA4": "Mitsubishi", "JA7": "Mitsubishi", "JMB": "Mitsubishi", "JMY": "Mitsubishi", "JMA": "Mitsubishi",
+    "JF1": "Subaru", "JF2": "Subaru", "JF3": "Subaru", "JHM": "Honda", "JHL": "Honda", "JHG": "Honda", "JHF": "Honda", "JH4": "Acura",
+    "JM1": "Mazda", "JM3": "Mazda", "JM6": "Mazda", "JMZ": "Mazda", "JN1": "Nissan", "JN3": "Nissan", "JN6": "Nissan", "JN8": "Nissan",
+    "JNK": "Infiniti", "JNR": "Infiniti", "JNA": "Nissan (utilitaire)", "JS1": "Suzuki", "JS2": "Suzuki", "JS3": "Suzuki", "JS4": "Suzuki", "JSA": "Suzuki",
+    "JAA": "Isuzu", "JAB": "Isuzu", "JAC": "Isuzu", "JAL": "Isuzu", "JAM": "Isuzu", "JDA": "Daihatsu", "JD1": "Daihatsu", "JD2": "Daihatsu",
+    "JT2": "Toyota", "JT3": "Toyota", "JT4": "Toyota", "JT6": "Lexus", "JT8": "Lexus", "JTJ": "Lexus", "JTL": "Toyota", "JTG": "Toyota", "JTB": "Toyota",
+    "JHA": "Hino", "JHB": "Hino", "JHD": "Hino", "JLF": "Mitsubishi Fuso", "JL6": "Mitsubishi Fuso", "JNE": "UD Trucks",
+    # Corée
+    "KMH": "Hyundai", "KMF": "Hyundai (utilitaire)", "KMJ": "Hyundai (bus)", "KMC": "Hyundai (camion)", "KNA": "Kia", "KNB": "Kia", "KNC": "Kia",
+    "KND": "Kia", "KNE": "Kia", "KNF": "Kia", "KNM": "Renault Samsung", "KPT": "SsangYong", "KPA": "SsangYong", "KL1": "Chevrolet (Corée)",
+    "KL2": "Daewoo", "KL3": "Daewoo", "KL4": "Chevrolet (Corée)", "KL5": "Daewoo", "KL7": "Chevrolet (Corée)", "KL8": "Chevrolet (Corée)", "KLA": "Daewoo", "KLY": "Daewoo",
+    # Chine
+    "LFV": "Volkswagen (Chine)", "LSV": "Volkswagen (Chine)", "LBV": "BMW (Chine)", "LBE": "Hyundai (Chine)", "LDC": "Peugeot / Citroën (Chine)",
+    "LGB": "Nissan (Chine)", "LGX": "BYD", "LC0": "BYD", "LGW": "Great Wall / Haval", "LVV": "Chery", "LVT": "Chery", "L6T": "Geely", "LB3": "Geely",
+    "LS5": "Changan", "LS4": "Changan", "LJ1": "JAC", "LJ8": "JAC", "LVS": "Ford (Chine)", "LHG": "Honda (Chine)", "LVG": "Toyota (Chine)",
+    "LFM": "Toyota (Chine)", "LTV": "Toyota (Chine)", "LZW": "Wuling", "LSG": "Chevrolet / Buick (Chine)", "LSJ": "MG", "LRW": "Tesla (Chine)",
+    "LNB": "BAIC", "LGH": "Dongfeng", "LGJ": "Dongfeng", "LDN": "Soueast", "LFP": "FAW", "LFB": "FAW", "LFW": "FAW (camion)", "LRB": "Buick (Chine)",
+    "LVH": "Honda (Chine)", "LKL": "Higer (bus)", "LZY": "Yutong (bus)", "LA6": "King Long (bus)", "LZZ": "Sinotruk / HOWO", "LZG": "Shacman",
+    "LVA": "Foton", "LVB": "Foton", "LRD": "Foton", "LFZ": "Lifan", "LLV": "Lifan", "LUR": "Chery (Cowin)", "LMG": "GAC", "LXV": "Haima", "LWV": "Weichai", "LJS": "Jinbei",
+    # Inde / Asie du Sud-Est
+    "MA1": "Mahindra", "MA3": "Suzuki (Inde)", "MAK": "Honda (Inde)", "MAT": "Tata", "MBJ": "Toyota (Inde)", "MBH": "Suzuki (Inde)",
+    "MB8": "Suzuki (Inde)", "MAJ": "Ford (Inde)", "MEE": "Renault (Inde)", "MC2": "Volvo / Eicher (Inde)", "MAN": "Mahindra",
+    "MNB": "Ford (Thaïlande)", "MRH": "Honda (Thaïlande)", "MM8": "Mazda (Thaïlande)", "MMB": "Mitsubishi (Thaïlande)", "MMC": "Mitsubishi (Thaïlande)",
+    "MP1": "Isuzu (Thaïlande)", "MPB": "Ford (Thaïlande)", "MHR": "Honda (Indonésie)", "MHK": "Daihatsu (Indonésie)", "MHY": "Suzuki (Indonésie)",
+    "MK2": "Mitsubishi (Indonésie)", "MHL": "Mitsubishi (Indonésie)", "PL1": "Proton", "PM1": "BMW (Malaisie)", "PNA": "Peugeot (Malaisie)", "PN8": "Nissan (Malaisie)",
+    "RL4": "Toyota (Vietnam)", "RLH": "Honda (Vietnam)", "RKL": "Kia (Vietnam)", "PR8": "Ford (Malaisie)",
+    # Afrique
+    "AAV": "Volkswagen (Afrique du Sud)", "AAA": "Audi (Afrique du Sud)", "AAM": "MAN (Afrique du Sud)", "ADM": "Chevrolet (Afrique du Sud)",
+    "ADN": "Nissan (Afrique du Sud)", "AFA": "Ford (Afrique du Sud)", "ACV": "Isuzu (Afrique du Sud)", "AC5": "Hyundai (Afrique du Sud)", "AHM": "Honda (Afrique du Sud)",
+    "MDH": "Nissan (Égypte)", "MC1": "Mercedes-Benz (Égypte)",
+    # Europe
+    "WVW": "Volkswagen", "WV1": "Volkswagen (utilitaire)", "WV2": "Volkswagen (utilitaire)", "WV3": "Volkswagen (camion)", "WVG": "Volkswagen (SUV)",
+    "WAU": "Audi", "WA1": "Audi (SUV)", "WUA": "Audi", "TRU": "Audi (Hongrie)", "WBA": "BMW", "WBS": "BMW M", "WBY": "BMW (électrique)", "WBX": "BMW (SUV)",
+    "WDB": "Mercedes-Benz", "WDD": "Mercedes-Benz", "WDC": "Mercedes-Benz (SUV)", "WDF": "Mercedes-Benz (utilitaire)", "WD3": "Mercedes-Benz (Sprinter)",
+    "WD4": "Mercedes-Benz (Sprinter)", "W1K": "Mercedes-Benz", "W1N": "Mercedes-Benz (SUV)", "W1V": "Mercedes-Benz (utilitaire)", "W1T": "Mercedes-Benz (camion)",
+    "WP0": "Porsche", "WP1": "Porsche (SUV)", "WME": "Smart", "W0L": "Opel", "W0V": "Opel", "WF0": "Ford (Allemagne)", "WMA": "MAN", "WMW": "MINI",
+    "WJM": "Iveco", "ZCF": "Iveco", "VF1": "Renault", "VF6": "Renault Trucks", "VF8": "Renault", "VF3": "Peugeot", "VR3": "Peugeot", "VF7": "Citroën",
+    "VR7": "Citroën", "VR1": "DS", "UU1": "Dacia", "UU3": "Dacia", "ZFA": "Fiat", "ZFC": "Fiat (utilitaire)", "ZFF": "Ferrari", "ZAR": "Alfa Romeo",
+    "ZLA": "Lancia", "ZAM": "Maserati", "ZHW": "Lamborghini", "ZDF": "Ferrari", "VSS": "SEAT", "VS6": "Ford (Espagne)", "VWV": "Volkswagen (Espagne)",
+    "TMB": "Škoda", "TMA": "Hyundai (Tchéquie)", "TMK": "Karosa / Iveco", "SAL": "Land Rover", "SAJ": "Jaguar", "SAD": "Jaguar (SUV)", "SAR": "Rover",
+    "SCC": "Lotus", "SCF": "Aston Martin", "SCA": "Rolls-Royce", "SCB": "Bentley", "SHH": "Honda (Royaume-Uni)", "SHS": "Honda (Royaume-Uni)",
+    "SJN": "Nissan (Royaume-Uni)", "SMT": "Triumph", "YV1": "Volvo", "YV4": "Volvo (SUV)", "YV2": "Volvo (camion)", "YV3": "Volvo (bus)",
+    "YS3": "Saab", "YS2": "Scania", "YS4": "Scania (bus)", "XLR": "DAF", "XTA": "Lada", "XW8": "Volkswagen (Russie)", "NM0": "Ford (Turquie)",
+    "NLH": "Hyundai (Turquie)", "NM4": "Tofaş / Fiat (Turquie)", "VNV": "Renault (France)",
+    # Amériques
+    "1G1": "Chevrolet (USA)", "1G4": "Buick (USA)", "1G6": "Cadillac (USA)", "1GC": "Chevrolet (camion, USA)", "1GT": "GMC (USA)", "1GN": "Chevrolet (SUV, USA)",
+    "1GK": "GMC (USA)", "1GY": "Cadillac (USA)", "2G1": "Chevrolet (Canada)", "3G1": "Chevrolet (Mexique)", "3GN": "Chevrolet (Mexique)",
+    "1FA": "Ford (USA)", "1FT": "Ford (camion, USA)", "1FM": "Ford (SUV, USA)", "1FD": "Ford (USA)", "1LN": "Lincoln (USA)", "2FM": "Ford (Canada)",
+    "3FA": "Ford (Mexique)", "1C3": "Chrysler (USA)", "1C4": "Jeep / Chrysler (USA)", "1C6": "RAM (USA)", "1J4": "Jeep (USA)", "1J8": "Jeep (USA)",
+    "1D7": "Dodge (USA)", "2C3": "Chrysler / Dodge (Canada)", "2C4": "Chrysler (Canada)", "3C4": "Chrysler (Mexique)", "3C6": "RAM (Mexique)",
+    "1HG": "Honda (USA)", "2HG": "Honda (Canada)", "2HK": "Honda (Canada)", "5J6": "Honda (USA)", "5FN": "Honda (USA)", "19X": "Honda (USA)", "19U": "Acura (USA)",
+    "1N4": "Nissan (USA)", "1N6": "Nissan (USA)", "5N1": "Nissan (USA)", "4S3": "Subaru (USA)", "4S4": "Subaru (USA)", "5YJ": "Tesla (USA)", "7SA": "Tesla (USA)",
+    "3VW": "Volkswagen (Mexique)", "1VW": "Volkswagen (USA)", "5NP": "Hyundai (USA)", "5NM": "Hyundai (USA)", "5XY": "Kia (USA)", "5XX": "Kia (USA)",
+    "4JG": "Mercedes-Benz (USA)", "5UX": "BMW (USA)", "4T3": "Toyota (USA)", "4T4": "Toyota (USA)", "5TB": "Toyota (USA)", "5TE": "Toyota (USA)",
+    "2T3": "Toyota (Canada)", "3TM": "Toyota (Mexique)", "JTDK": "Toyota", "4A3": "Mitsubishi (USA)", "4A4": "Mitsubishi (USA)", "4M2": "Mercury (USA)",
+    "9BW": "Volkswagen (Brésil)", "9BG": "Chevrolet (Brésil)", "9BD": "Fiat (Brésil)", "93H": "Honda (Brésil)", "9BR": "Toyota (Brésil)", "9BF": "Ford (Brésil)",
+    "94D": "Nissan (Brésil)", "936": "Peugeot (Brésil)", "935": "Citroën (Brésil)", "93Y": "Renault (Brésil)", "8AJ": "Toyota (Argentine)", "8AF": "Ford (Argentine)",
+    "8AP": "Fiat (Argentine)", "8AD": "Peugeot (Argentine)", "8AW": "Volkswagen (Argentine)",
+    # Océanie
+    "6FP": "Ford (Australie)", "6G1": "Holden", "6G2": "Pontiac (Australie)", "6MM": "Mitsubishi (Australie)", "7A1": "Mitsubishi (Nouvelle-Zélande)",
+})
+WMI = {k: v for k, v in WMI.items() if len(k) <= 3}
+
 def _region(vin):
     a = vin[:2]
     for lo, hi, name in REGIONS:
@@ -601,7 +668,14 @@ def decode(raw, models=None):
         out["corrected"] = True
     if len(s) == 17 and re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", s):
         out.update(kind="vin", wmi=s[:3], vds=s[3:9], vis=s[9:], serial=s[11:], plant=s[10])
-        out["brand"] = WMI.get(s[:3]) or WMI.get(s[:2])
+        maker = WMI.get(s[:3]) or WMI.get(s[:2])
+        if maker:
+            m_ = re.match(r"^(.*?)\s*\((.*)\)$", maker)
+            out["brand"] = m_.group(1) if m_ else maker
+            if m_ and not re.search(r"utilitaire|camion|SUV|bus|électrique|Sprinter|M$", m_.group(2)):
+                out["assembly"] = m_.group(2)
+            elif m_:
+                out["vehicle_type"] = m_.group(2)
         out["country"] = _region(s)
         out["year"] = model_year(s[9])
         cd = check_digit(s)
