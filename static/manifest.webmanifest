@@ -1,0 +1,15 @@
+{
+  "name": "EAGLE SERVICES — Gestion de garage",
+  "short_name": "EAGLE",
+  "description": "Plateforme de gestion intégrale d'un garage automobile",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b1b3a",
+  "theme_color": "#0b1b3a",
+  "lang": "fr",
+  "icons": [
+    {"src": "/static/img/logo-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/static/img/logo-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
