@@ -367,6 +367,7 @@
   };
 
   async function searchTab(p, r) {
+    const canW = E.can('parts.write');
     p.innerHTML = html`<div class="card vin-hero">
         <div class="vin-row"><div class="vin-box">${icon('scan', 22)}<input class="input mono" id="vin" placeholder="VIN (17 caractères) ou n° de châssis : KUN25-0123456" autocomplete="off" spellcheck="false" maxlength="24"></div>
           <button class="btn primary lg" id="go">${icon('search', 17)} Rechercher</button></div>
