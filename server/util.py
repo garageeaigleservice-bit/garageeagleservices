@@ -286,6 +286,19 @@ def save_upload(file_storage, allow_pdf=False):
     return name
 
 
+def save_image_bytes(data):
+    """Image déjà en mémoire (ex. téléchargée depuis un lien) → stockage sécurisé. Retourne le nom du fichier."""
+    if len(data) > MAX_UPLOAD:
+        raise ApiError("Image trop volumineuse (6 Mo maximum)", 413)
+    ext = detect_ext(data[:16])
+    if ext not in (".jpg", ".png", ".webp"):
+        raise ApiError("Le lien ne pointe pas vers une image JPG, PNG ou WEBP", 415)
+    name = secrets.token_hex(16) + ext
+    from . import storage
+    storage.put(name, data)
+    return name
+
+
 def save_data_url(data_url):
     """Signature manuscrite (canvas) → PNG sécurisé."""
     m = re.match(r"^data:image/png;base64,([A-Za-z0-9+/=]+)$", data_url or "")

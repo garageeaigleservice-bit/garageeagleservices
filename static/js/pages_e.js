@@ -269,8 +269,11 @@
   E.partForm = (v = {}, after) => { const vals = { ...v }; if (v.stock_item_id) vals.stock_item_id_label = v.stock_name; return E.form({ title: v.id ? `Modifier ${v.oem_ref}` : 'Nouvelle pièce au catalogue', width: 720, values: vals, after,
     fields: [{ name: 'oem_ref', label: 'Référence constructeur (OEM)', req: true, placeholder: 'ex. 90915-YZZD2' }, { name: 'name', label: 'Désignation', req: true },
       { name: 'category', label: 'Catégorie', type: 'select', options: (META && META.categories) || [] }, { name: 'part_brand', label: 'Marque de la pièce', placeholder: 'Toyota, Denso, Bosch…' },
-      { name: 'stock_item_id', label: 'Article de stock lié', type: 'lookup', lookup: 'stock', wide: true, hint: 'Permet d’afficher la disponibilité et le prix de vente dans les recherches.' }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
-    onSubmit: (d) => E.api(v.id ? `/api/parts/${v.id}` : '/api/parts', { method: v.id ? 'PUT' : 'POST', body: d }) }); };
+      { name: 'stock_item_id', label: 'Article de stock lié', type: 'lookup', lookup: 'stock', wide: true, hint: 'Permet d’afficher la disponibilité et le prix de vente dans les recherches.' }, ...photoFields, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
+    onSubmit: async (d) => { const link = (d.photo_link || '').trim(); delete d.photo_link;
+      const r = await E.api(v.id ? `/api/parts/${v.id}` : '/api/parts', { method: v.id ? 'PUT' : 'POST', body: d });
+      if (link) await E.api(`/api/parts/${r.id || v.id}/photo-url`, { method: 'POST', body: { url: link } });
+      return r; } }); };
 
   E.partView = (id, { vehicle, onChange } = {}) => {
     const m = E.modal({ title: 'Pièce', width: 820, body: E.skel(5, 24) }); let p;
@@ -278,7 +281,7 @@
     const render = async () => {
       try { p = await E.api('/api/parts/' + id); } catch (e) { m.set(E.empty('warn', 'Introuvable', e.message)); return; }
       $('h3', m.el).textContent = p.name;
-      m.set(html`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="tag mono">${p.oem_ref}</span>${p.category ? html`<span class="tag">${p.category}</span>` : ''}${p.part_brand ? html`<span class="tag">${p.part_brand}</span>` : ''}
+      m.set(html`${p.photo_url ? html`<a class="pv-photo" href="${p.photo_url}" target="_blank" rel="noopener"><img src="${p.photo_url}" alt="${p.name}"></a>` : ''}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><span class="tag mono">${p.oem_ref}</span>${p.category ? html`<span class="tag">${p.category}</span>` : ''}${p.part_brand ? html`<span class="tag">${p.part_brand}</span>` : ''}
           ${p.stock_item_id ? html`<span class="badge ${p.stock_qty > 0 ? 'b-ok' : 'b-danger'}">${p.stock_qty > 0 ? `${p.stock_qty} ${p.unit || ''} en stock` : 'Rupture de stock'}</span>${p.sale_price ? html`<span class="badge b-info">${E.money(p.sale_price)}</span>` : ''}` : html`<span class="badge b-muted">Non stockée</span>`}</div>
         ${p.notes ? html`<p class="small muted">${p.notes}</p>` : ''}
         <h4 style="margin:14px 0 8px">Compatibilités (${p.fitments.length})</h4>
@@ -315,8 +318,8 @@
   };
 
   const importDialog = (after) => {
-    const cols = 'reference;designation;categorie;marque_piece;marque_vehicule;modele;code_modele;code_moteur;annee_debut;annee_fin;prefixe_vin;position;equivalences;sku_stock';
-    const sample = cols + '\nREF-123;Filtre à huile;Filtres;Toyota;Toyota;Hilux;GUN12;1GD-FTV;2015;;;;Denso:ABC-1|Sakura:XYZ-2;FLT-HUI';
+    const cols = 'reference;designation;categorie;marque_piece;marque_vehicule;modele;code_modele;code_moteur;annee_debut;annee_fin;prefixe_vin;position;equivalences;sku_stock;image_url';
+    const sample = cols + '\nREF-123;Filtre à huile;Filtres;Toyota;Toyota;Hilux;GUN12;1GD-FTV;2015;;;;Denso:ABC-1|Sakura:XYZ-2;FLT-HUI;https://exemple.com/photo-filtre.jpg';
     const m = E.modal({ title: 'Importer un catalogue (CSV)', width: 720, body: html`<p class="small muted">Une ligne = une pièce et une compatibilité (répétez la référence pour plusieurs véhicules). Séparateur « ; » ou « , ». Les équivalences : <span class="mono">Fabricant:Référence|Fabricant:Référence</span>. Fichier exporté d’Excel en « CSV UTF-8 ».</p>
       <div class="field"><label>Colonnes attendues</label><pre class="mono small" style="white-space:pre-wrap;background:var(--surface-2);padding:10px;border-radius:10px;margin:0">${cols}</pre></div>
       <div style="display:flex;gap:8px;margin:12px 0"><label class="btn" style="cursor:pointer">${icon('upload', 15)} Choisir un fichier CSV<input type="file" accept=".csv,text/csv,text/plain" hidden id="cf"></label><button class="btn ghost" id="smp">${icon('download', 15)} Modèle</button></div>
@@ -335,6 +338,12 @@
       { name: 'year_from', label: 'Année début', type: 'number' }, { name: 'year_to', label: 'Année fin', type: 'number' }, { name: 'fuel', label: 'Carburant', type: 'select', options: ['Essence', 'Diesel', 'Hybride', 'Électrique', 'GPL'] }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
     onSubmit: (d) => E.api(v.id ? `/api/vmodels/${v.id}` : '/api/vmodels', { method: v.id ? 'PUT' : 'POST', body: d }) });
 
+  const CAT_ICON = { Filtres: 'filter', Lubrifiants: 'activity', Allumage: 'bolt', Injection: 'gauge', Capteurs: 'cpu', Freinage: 'shield', Suspension: 'car',
+    Direction: 'car', Distribution: 'cog', Refroidissement: 'activity', 'Électricité': 'bolt', Embrayage: 'gear', Transmission: 'gear', 'Échappement': 'layers',
+    Climatisation: 'activity', Pneumatiques: 'car', Entretien: 'wrench', Carrosserie: 'car' };
+  const photoFields = [{ name: 'photo', label: 'Photo de la pièce', type: 'photo' },
+    { name: 'photo_link', label: '…ou lien d’une image (copié d’un catalogue en ligne)', placeholder: 'https://…/image.jpg', hint: 'Clic droit sur l’image du catalogue → « Copier l’adresse de l’image ».' }];
+
   /* référence relevée dans un catalogue constructeur → catalogue de l'atelier, compatible avec ce véhicule */
   const quickAdd = (pf, after) => {
     const vin17 = pf.vin && pf.vin.length === 17;
@@ -346,7 +355,7 @@
         { name: 'category', label: 'Catégorie', type: 'select', options: (META && META.categories) || [] }, { name: 'part_brand', label: 'Marque de la pièce' },
         { name: 'scope', label: 'Compatibilité', type: 'select', req: true, options: scopes.length ? scopes : [['model', 'Ce modèle']], wide: true },
         { name: 'position', label: 'Position', placeholder: 'Avant, arrière gauche…' }, { name: 'qty', label: 'Quantité par véhicule', type: 'number', min: 0 },
-        { name: 'stock_item_id', label: 'Article de stock lié (facultatif)', type: 'lookup', lookup: 'stock', wide: true }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
+        { name: 'stock_item_id', label: 'Article de stock lié (facultatif)', type: 'lookup', lookup: 'stock', wide: true }, ...photoFields, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
       onSubmit: (d) => E.api('/api/parts/quick', { method: 'POST', body: { ...d, brand: pf.brand, model: pf.model, model_code: pf.model_code, engine_code: pf.engine_code, vin: pf.vin, year_from: pf.year || undefined, year_to: pf.year || undefined } }),
       after: (r) => { E.toast(r.created ? 'Référence ajoutée au catalogue' : 'Compatibilité ajoutée à la référence existante'); META = null; (after || (() => {}))(r); } });
   };
@@ -413,9 +422,14 @@
             <div class="chips" style="flex:2">${html`<button class="chip-t ${!cat ? 'on' : ''}" data-cat="">Toutes</button>`}${(META.categories.filter((c) => cats.includes(c) || c === cat)).map((c) => html`<button class="chip-t ${cat === c ? 'on' : ''}" data-cat="${c}">${c}</button>`)}</div></div>
             <div class="small muted" style="margin-top:8px">${results.length} pièce(s) : ${Object.entries(counts).filter(([, n]) => n).map(([l, n]) => `${n} ${LEVEL[l][1].toLowerCase()}${n > 1 ? 's' : ''}`).join(' · ') || 'aucune'}</div></div>
           ${groups.length ? groups.map(([l, items]) => html`<div class="lvl-h">${lvl(l)}<span class="small muted">${{ exacte: 'Correspondance par préfixe VIN ou code modèle (+ moteur)', compatible: 'Même moteur ou même modèle — vérifier les détails', probable: 'Indices partiels — à confirmer avant commande', universelle: 'Pièces sans restriction de véhicule' }[l]}</span></div>
-            <div class="part-list">${items.map((x) => html`<div class="part-card" data-part="${x.id}"><div class="pc-ic">${icon('package', 20)}</div><div class="grow"><div class="pc-t"><b>${x.name}</b></div><div class="small"><span class="mono strong">${x.oem_ref}</span>${x.part_brand ? ` · ${x.part_brand}` : ''}${x.category ? ` · ${x.category}` : ''}${x.crossrefs_text ? html`<span class="muted"> · Équiv. ${x.crossrefs_text}</span>` : ''}</div>
-              <div class="small muted" style="margin-top:4px">${icon('check', 12)} ${x.reasons.join(' · ')}</div></div>
-              <div class="pc-st">${x.stock_item_id ? html`<span class="badge ${x.in_stock ? 'b-ok' : 'b-danger'}">${x.in_stock ? `${x.stock_qty} en stock` : 'Rupture'}</span>${x.sale_price ? html`<b class="mono">${E.money(x.sale_price)}</b>` : ''}` : html`<span class="badge b-muted">À commander</span>`}</div></div>`)}</div>`) : E.empty('package', 'Aucune pièce compatible au catalogue', canW ? 'Ajoutez des pièces et leurs compatibilités (ou importez un CSV) : elles apparaîtront ici. Les sources externes restent disponibles à gauche.' : 'Demandez au chef d’atelier d’enrichir le catalogue.')}
+            <div class="pgal">${items.map((x) => html`<div class="pg-card" data-part="${x.id}" tabindex="0">
+              <div class="pg-img ${x.photo_url ? '' : 'ph'}">${x.photo_url ? html`<img src="${x.photo_url}" alt="${x.name}" loading="lazy">` : html`${icon(CAT_ICON[x.category] || 'package', 34)}<span>${x.category || 'Pièce'}</span>`}
+                ${x.stock_item_id ? html`<span class="pg-st badge ${x.in_stock ? 'b-ok' : 'b-danger'}">${x.in_stock ? `${x.stock_qty} en stock` : 'Rupture'}</span>` : html`<span class="pg-st badge b-muted">À commander</span>`}</div>
+              <div class="pg-b"><b class="pg-t">${x.name}</b><div class="small"><span class="mono strong">${x.oem_ref}</span>${x.part_brand ? html`<span class="muted"> · ${x.part_brand}</span>` : ''}</div>
+                ${x.fit_position || x.fit_qty ? html`<div class="small muted">${[x.fit_position, x.fit_qty && `× ${x.fit_qty}`].filter(Boolean).join(' · ')}</div>` : ''}
+                ${x.crossrefs_text ? html`<div class="small muted pg-x">Équiv. ${x.crossrefs_text}</div>` : ''}
+                <div class="small muted pg-r">${icon('check', 12)} ${x.reasons.join(' · ')}</div>
+                ${x.sale_price ? html`<b class="mono pg-p">${E.money(x.sale_price)}</b>` : ''}</div></div>`)}</div>`) : E.empty('package', 'Aucune pièce compatible au catalogue', canW ? 'Ajoutez des pièces et leurs compatibilités (ou importez un CSV) : elles apparaîtront ici. Les sources externes restent disponibles à gauche.' : 'Demandez au chef d’atelier d’enrichir le catalogue.')}
           ${history.length ? html`<div class="card" style="margin-top:14px"><div class="card-h"><h3>${icon('history', 17)} Déjà monté sur des véhicules identiques</h3><span class="small muted">Factures et interventions de l’atelier</span></div>
             ${history.map((h) => html`<div class="list-row"><span class="dotico ok">${icon('check', 15)}</span><div class="grow"><b>${h.name}</b><div class="small muted">${h.sku || ''} · ${h.uses} utilisation(s) sur ${h.vehicles} véhicule(s) · dernière le ${E.date(h.last_used)}</div></div>${h.in_catalog ? html`<span class="tag">au catalogue</span>` : ''}<span class="small ${h.stock_qty > 0 ? '' : 'muted'}">${h.stock_qty > 0 ? `${h.stock_qty} en stock` : 'rupture'}</span></div>`)}</div>` : ''}
         </div></div>`.s;

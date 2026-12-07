@@ -384,7 +384,7 @@ CREATE INDEX IF NOT EXISTS ix_vm_code ON vehicle_models(code_prefix);
 CREATE INDEX IF NOT EXISTS ix_vm_vin ON vehicle_models(vin_prefix);
 CREATE TABLE IF NOT EXISTS parts(
   id INTEGER PRIMARY KEY, oem_ref TEXT NOT NULL, name TEXT NOT NULL, category TEXT, part_brand TEXT,
-  stock_item_id INTEGER REFERENCES stock_items(id), notes TEXT, created_by INTEGER,
+  stock_item_id INTEGER REFERENCES stock_items(id), notes TEXT, photo TEXT, created_by INTEGER,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP, deleted_at TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_parts_ref ON parts(oem_ref) WHERE deleted_at IS NULL;
 CREATE TABLE IF NOT EXISTS part_crossrefs(
@@ -433,7 +433,8 @@ CREATE TRIGGER IF NOT EXISTS trg_paid_invoice_frozen BEFORE UPDATE OF total, sub
 _local = threading.local()
 
 MIGRATIONS = [("vehicles", "model_code", "TEXT"), ("vehicles", "engine_code", "TEXT"),
-              ("diagnostics", "advanced", "TEXT"), ("diagnostics", "health_score", "INTEGER"), ("diagnostics", "urgency", "TEXT")]
+              ("diagnostics", "advanced", "TEXT"), ("diagnostics", "health_score", "INTEGER"), ("diagnostics", "urgency", "TEXT"),
+              ("parts", "photo", "TEXT")]
 
 
 def connect():

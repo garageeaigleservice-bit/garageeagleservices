@@ -186,3 +186,33 @@ def test_quick_add_reference_with_exact_fitment(admin):
     assert any("partsouq.com/en/catalogs/vin/" + vin in x["url"] for x in s["external"])
     other = admin.get("/api/parts/search?vin=WDB9066331S000001").json   # même préfixe VIN → exacte aussi
     assert any(x["id"] == r.json["id"] and x["level"] == "exacte" for x in other["results"])
+
+
+PNG_1PX = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                        "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082")
+
+
+def test_part_photo_from_link_and_gallery(admin, monkeypatch):
+    import io
+    from server import api_tech
+
+    class FakeOpener:
+        def open(self, req, timeout=0):
+            return io.BytesIO(PNG_1PX)
+    monkeypatch.setattr(api_tech, "_public_host", lambda h: True)
+    monkeypatch.setattr(api_tech.urllib.request, "build_opener", lambda *a: FakeOpener())
+    vin = "JTMZD9EV80J004444"
+    r = admin.post("/api/parts/quick", {"oem_ref": "PHOTO-TEST-1", "name": "Disque avant", "category": "Freinage", "scope": "vin",
+                                        "brand": "Toyota", "model": "RAV4", "vin": vin, "photo_link": "https://exemple.com/disque.png"})
+    assert r.status_code == 201, r.json
+    s = admin.get(f"/api/parts/search?vin={vin}").json
+    hit = [x for x in s["results"] if x["id"] == r.json["id"]][0]
+    assert hit["photo_url"] and "/files/" in hit["photo_url"]
+    assert admin.get(hit["photo_url"]).status_code == 200
+
+
+def test_part_photo_link_refuses_internal_addresses(admin):
+    pid = admin.post("/api/parts", {"oem_ref": "SSRF-1", "name": "Test"}).json["id"]
+    for url in ("http://127.0.0.1/x.png", "http://169.254.169.254/latest", "file:///etc/passwd", "ftp://exemple.com/a.png"):
+        r = admin.post(f"/api/parts/{pid}/photo-url", {"url": url})
+        assert r.status_code == 422, url

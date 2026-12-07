@@ -4,6 +4,8 @@ import io
 import json
 import os
 import re
+import time
+import urllib.parse
 import urllib.request
 from datetime import date, timedelta
 from urllib.parse import quote
@@ -14,7 +16,7 @@ from . import db as D
 from . import techdata as T
 from .api_crud import RES, Res, _row, _row_full, register
 from .security import audit, can, need, need_any
-from .util import ApiError, F, clean, fmt_date, today
+from .util import ApiError, F, clean, file_url, fmt_date, save_image_bytes, today
 
 bp = Blueprint("tech", __name__)
 CATEGORIES = ["Filtres", "Lubrifiants", "Allumage", "Injection", "Capteurs", "Freinage", "Suspension", "Direction", "Distribution",
@@ -203,8 +205,8 @@ def part_detail(row):
 
 Res("parts", "parts", "parts", {
     "oem_ref": F(req=True, max=60), "name": F(req=True, max=160), "category": F(max=40), "part_brand": F(max=60),
-    "stock_item_id": F("id"), "notes": F(max=1000)},
-    PART_SQL, search=["t.oem_ref", "t.name", "t.part_brand", "s.sku"],
+    "stock_item_id": F("id"), "notes": F(max=1000), "photo": F(max=80)},
+    PART_SQL, search=["t.oem_ref", "t.name", "t.part_brand", "s.sku"], files=("photo",),
     order="t.category, t.name", filters={"category": "t.category = {}"}, before=part_before, enrich=part_enrich, detail=part_detail, label="Pièce",
     title="Catalogue de pièces", export=[("Référence", "oem_ref"), ("Désignation", "name"), ("Catégorie", "category"), ("Marque pièce", "part_brand"),
                                           ("Équivalences", "crossrefs_text"), ("SKU stock", "sku"), ("En stock", "stock_qty"), ("Prix", "sale_price")])
@@ -415,6 +417,7 @@ def search_parts(p, category=None, term=None, categories=None, limit=60):
     out = []
     for pid, (level, score, reasons, f) in best.items():
         r = dict(parts[pid])
+        r["photo_url"] = file_url(r.get("photo"))
         r.update(level=level, level_label=LEVELS[level], score=score, reasons=reasons, fitment_id=f["id"], fit_qty=f["qty"], fit_position=f["position"],
                  in_stock=bool(r.get("stock_qty") and r["stock_qty"] > 0))
         out.append(r)
@@ -469,10 +472,64 @@ def external_links(p):
     return links
 
 
+# --------------------------------------------------------------------------- #
+#  Photo d'une pièce depuis un lien web (image copiée d'un catalogue en ligne)
+# --------------------------------------------------------------------------- #
+def _public_host(host):
+    import ipaddress
+    import socket
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            return False
+    return True
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlparse(newurl)
+        if u.scheme not in ("http", "https") or not _public_host(u.hostname or ""):
+            raise ApiError("Redirection refusée", 422)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def image_from_url(url):
+    """Télécharge une image publique (protégé contre les adresses internes) et la stocke comme fichier privé."""
+    u = urllib.parse.urlparse((url or "").strip())
+    if u.scheme not in ("http", "https") or not u.hostname or not _public_host(u.hostname):
+        raise ApiError("Lien d'image invalide : collez l'adresse complète (https://…) d'une image publique", 422, "validation", {"photo_link": "Lien invalide"})
+    opener = urllib.request.build_opener(_SafeRedirect)
+    req = urllib.request.Request(u.geturl(), headers={"User-Agent": "Mozilla/5.0 (EagleServices)", "Accept": "image/*"})
+    try:
+        with opener.open(req, timeout=10) as r:
+            data = r.read(6 * 1024 * 1024 + 1)
+    except ApiError:
+        raise
+    except Exception:
+        raise ApiError("Impossible de télécharger l'image depuis ce lien (site inaccessible ou image protégée)", 422, "validation", {"photo_link": "Téléchargement impossible"})
+    return save_image_bytes(data)
+
+
+@bp.post("/api/parts/<int:pid>/photo-url")
+@need("parts.write")
+def part_photo_from_url(pid):
+    if not D.one("SELECT id FROM parts WHERE id=? AND deleted_at IS NULL", (pid,)):
+        raise ApiError("Pièce introuvable", 404)
+    name = image_from_url((request.get_json(silent=True) or {}).get("url"))
+    D.ex("UPDATE parts SET photo=? WHERE id=?", (name, pid))
+    audit("part_photo", "parts", pid)
+    return {"file": name, "url": file_url(name)}
+
+
 PART_QUICK = {"oem_ref": F(req=True, max=40), "name": F(req=True, max=160), "category": F(max=40), "part_brand": F(max=60),
               "stock_item_id": F("int"), "notes": F(max=500), "scope": F(choices=["vin", "code", "model"]),
               "brand": F(max=60), "model": F(max=80), "model_code": F(max=20), "engine_code": F(max=20), "vin": F(max=24),
-              "year_from": F("int", min=1950), "year_to": F("int", min=1950), "position": F(max=80), "qty": F("float", min=0)}
+              "year_from": F("int", min=1950), "year_to": F("int", min=1950), "position": F(max=80), "qty": F("float", min=0),
+              "photo": F(max=80), "photo_link": F(max=600)}
 
 
 @bp.post("/api/parts/quick")
@@ -482,13 +539,16 @@ def parts_quick():
     d = clean(request.get_json(silent=True), PART_QUICK)
     ref = _code(d["oem_ref"]).upper()
     part = D.one("SELECT * FROM parts WHERE deleted_at IS NULL AND UPPER(REPLACE(oem_ref,' ',''))=?", (ref.replace(" ", ""),))
+    photo = d.get("photo") or (image_from_url(d["photo_link"]) if d.get("photo_link") else None)
     created = False
     if not part:
-        pid = D.ex("INSERT INTO parts(oem_ref,name,category,part_brand,stock_item_id,notes,created_by) VALUES(?,?,?,?,?,?,?)",
-                   (ref, d["name"], d.get("category"), d.get("part_brand") or d.get("brand"), d.get("stock_item_id"), d.get("notes"), g.user["id"]))
+        pid = D.ex("INSERT INTO parts(oem_ref,name,category,part_brand,stock_item_id,notes,photo,created_by) VALUES(?,?,?,?,?,?,?,?)",
+                   (ref, d["name"], d.get("category"), d.get("part_brand") or d.get("brand"), d.get("stock_item_id"), d.get("notes"), photo, g.user["id"]))
         created = True
     else:
         pid = part["id"]
+        if photo and not part["photo"]:
+            D.ex("UPDATE parts SET photo=? WHERE id=?", (photo, pid))
     scope = d.get("scope") or ("vin" if d.get("vin") and len(_norm(d["vin"])) == 17 else "code" if d.get("model_code") else "model")
     fit = dict(brand=d.get("brand"), model=d.get("model"), year_from=d.get("year_from"), year_to=d.get("year_to"),
                position=d.get("position"), qty=d.get("qty"), source="catalogue")
@@ -551,7 +611,7 @@ def part_confirm(pid):
 
 
 IMPORT_COLS = ["reference", "designation", "categorie", "marque_piece", "marque_vehicule", "modele", "code_modele", "code_moteur",
-               "annee_debut", "annee_fin", "prefixe_vin", "position", "equivalences", "sku_stock"]
+               "annee_debut", "annee_fin", "prefixe_vin", "position", "equivalences", "sku_stock", "image_url"]
 
 
 @bp.post("/api/parts/import")
@@ -568,7 +628,8 @@ def parts_import():
     delim = ";" if lines[0].count(";") >= lines[0].count(",") else ","
     rows = list(csv.DictReader(io.StringIO("\n".join(lines)), delimiter=delim))
     norm = lambda k: re.sub(r"[^a-z_]", "", (k or "").strip().lower().replace(" ", "_").replace("é", "e").replace("è", "e").replace("°", ""))  # noqa: E731
-    created = updated = fits = 0
+    created = updated = fits = photos = downloads = 0
+    t0 = time.monotonic()
     errors = []
     for n, raw in enumerate(rows, start=2):
         r = {norm(k): (v or "").strip() for k, v in raw.items() if k}
@@ -608,12 +669,23 @@ def parts_import():
             if not dup:
                 D.ex(f"INSERT INTO part_fitments(part_id,{','.join(fit)},source,created_by) VALUES(?,{','.join('?' * len(fit))},'import',?)", (pid, *fit.values(), g.user["id"]))
                 fits += 1
+        img = r.get("image_url") or r.get("photo_url") or r.get("image") or r.get("photo")
+        if img and img.lower().startswith(("http://", "https://")):
+            if downloads >= 15 or time.monotonic() - t0 > 35:
+                errors.append(f"Ligne {n} : image non téléchargée (limite de 15 images par import — relancez l'import pour la suite)")
+            elif not D.val("SELECT photo FROM parts WHERE id=?", (pid,)):
+                downloads += 1
+                try:
+                    D.ex("UPDATE parts SET photo=? WHERE id=?", (image_from_url(img), pid))
+                    photos += 1
+                except ApiError as e:
+                    errors.append(f"Ligne {n} : image — {e.message if hasattr(e, 'message') else e}")
         for eq in filter(None, re.split(r"[|]", r.get("equivalences") or "")):
             mk, _, rf = eq.partition(":")
             if rf.strip() and not D.one("SELECT id FROM part_crossrefs WHERE part_id=? AND ref=?", (pid, rf.strip().upper())):
                 D.ex("INSERT INTO part_crossrefs(part_id,maker,ref) VALUES(?,?,?)", (pid, mk.strip()[:60] or "Équivalent", rf.strip().upper()[:60]))
     audit("parts_import", "parts", None, {"created": created, "updated": updated, "fitments": fits, "errors": len(errors)})
-    return {"created": created, "updated": updated, "fitments": fits, "errors": errors[:50], "columns": IMPORT_COLS}
+    return {"created": created, "updated": updated, "fitments": fits, "photos": photos, "errors": errors[:50], "columns": IMPORT_COLS}
 
 
 # --------------------------------------------------------------------------- #
