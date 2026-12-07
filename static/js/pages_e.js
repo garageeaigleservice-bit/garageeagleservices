@@ -338,6 +338,14 @@
       { name: 'year_from', label: 'Année début', type: 'number' }, { name: 'year_to', label: 'Année fin', type: 'number' }, { name: 'fuel', label: 'Carburant', type: 'select', options: ['Essence', 'Diesel', 'Hybride', 'Électrique', 'GPL'] }, { name: 'notes', label: 'Notes', type: 'textarea', wide: true }],
     onSubmit: (d) => E.api(v.id ? `/api/vmodels/${v.id}` : '/api/vmodels', { method: v.id ? 'PUT' : 'POST', body: d }) });
 
+  /* catalogue constructeur dans une fenêtre placée à droite de l'écran (les sites EPC refusent l'affichage intégré) */
+  E.openBeside = (url) => {
+    const sw = window.screen.availWidth || 1280, sh = window.screen.availHeight || 800;
+    if (sw < 900) { window.open(url, '_blank', 'noopener'); return; }
+    const w = Math.round(sw / 2), left = (window.screen.availLeft || 0) + sw - w, top = window.screen.availTop || 0;
+    const win = window.open(url, 'eagle-epc', `popup=yes,width=${w},height=${sh},left=${left},top=${top}`);
+    if (win) { try { win.opener = null; } catch { /* */ } win.focus(); } else window.open(url, '_blank', 'noopener');
+  };
   const CAT_ICON = { Filtres: 'filter', Lubrifiants: 'activity', Allumage: 'bolt', Injection: 'gauge', Capteurs: 'cpu', Freinage: 'shield', Suspension: 'car',
     Direction: 'car', Distribution: 'cog', Refroidissement: 'activity', 'Électricité': 'bolt', Embrayage: 'gear', Transmission: 'gear', 'Échappement': 'layers',
     Climatisation: 'activity', Pneumatiques: 'car', Entretien: 'wrench', Carrosserie: 'car' };
@@ -413,7 +421,7 @@
           ${dc && dc.kind === 'vin' && dc.valid && !dc.match && pf.brand && pf.model && E.can('parts.write') ? html`<button class="btn sm" id="learnv" style="margin-top:10px">${icon('plus', 14)} Mémoriser ce modèle pour les VIN ${dc.normalized.slice(0, 8)}…</button>` : ''}
           ${pf.vehicle_id ? html`<div class="small" style="margin-top:10px">${icon('link', 13)} Véhicule du parc : <a href="#/vehicles/${pf.vehicle_id}"><b>${pf.plate}</b></a></div>` : ''}
           ${pf.vehicle_id && pf.vehicle_has && E.can('vehicles.write') && dc && ((dc.model_code && !pf.vehicle_has.model_code) || (dc.engine_code && !pf.vehicle_has.engine_code)) ? html`<button class="btn sm" id="savev" style="margin-top:10px">${icon('check', 14)} Enregistrer code modèle / moteur sur ${pf.plate}</button>` : ''}
-          ${external.length ? html`<div class="sb-label" style="padding:0;margin:14px 0 6px">Catalogues constructeur — références exactes</div>${external.map((x) => html`<a class="list-row" href="${x.url}" target="_blank" rel="noopener noreferrer" style="padding:7px 0;color:inherit;text-decoration:none">${icon(x.kind === 'epc' ? 'layers' : x.kind === 'info' ? 'info' : 'ext', 15)}<span class="small grow"><b>${x.label}</b>${x.source ? html`<span class="muted"> · ${x.source}</span>` : ''}</span>${icon('ext', 13)}</a>`)}
+          ${external.length ? html`<div class="sb-label" style="padding:0;margin:14px 0 6px">Catalogues constructeur — références exactes</div>${external.map((x) => html`<a class="list-row" href="${x.url}" target="_blank" rel="noopener noreferrer" ${x.kind === 'epc' ? html`data-epc="${x.url}"` : ''} style="padding:7px 0;color:inherit;text-decoration:none">${icon(x.kind === 'epc' ? 'layers' : x.kind === 'info' ? 'info' : 'ext', 15)}<span class="small grow"><b>${x.label}</b>${x.source ? html`<span class="muted"> · ${x.source}</span>` : ''}</span>${icon('ext', 13)}</a>`)}
             <div class="small muted">Ouvre le catalogue d'origine du constructeur dans un nouvel onglet : choisissez le groupe (freinage, filtration…), relevez la référence, puis ajoutez-la ici.</div>
             ${E.can('parts.write') ? html`<button class="btn sm primary" id="qadd" style="margin-top:10px;width:100%">${icon('plus', 14)} Ajouter une référence trouvée</button>` : ''}` : ''}
         </div>
@@ -421,6 +429,12 @@
           <div class="card" style="margin-bottom:12px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><div class="search" style="flex:1;min-width:200px">${icon('search', 16)}<input class="input" id="pq" placeholder="Filtrer : filtre, plaquette, référence…" value="${q}"></div>
             <div class="chips" style="flex:2">${html`<button class="chip-t ${!cat ? 'on' : ''}" data-cat="">Toutes</button>`}${(META.categories.filter((c) => cats.includes(c) || c === cat)).map((c) => html`<button class="chip-t ${cat === c ? 'on' : ''}" data-cat="${c}">${c}</button>`)}</div></div>
             <div class="small muted" style="margin-top:8px">${results.length} pièce(s) : ${Object.entries(counts).filter(([, n]) => n).map(([l, n]) => `${n} ${LEVEL[l][1].toLowerCase()}${n > 1 ? 's' : ''}`).join(' · ') || 'aucune'}</div></div>
+          ${(() => { const epc = external.filter((x) => x.kind === 'epc' && x.url.includes('partsouq'));
+            if (!epc.length) return '';
+            const main = epc.find((x) => /\/catalog\/(toyota|lexus)\//.test(x.url)) || epc[0];
+            return html`<div class="card epc-card"><div class="epc-ic">${icon('layers', 22)}</div><div class="grow"><b>Catalogue d'origine ${pf.brand || ''} pour ce VIN</b>
+              <div class="small muted">Schémas éclatés et références exactes du constructeur. Le site du catalogue interdit l'affichage à l'intérieur d'une autre application : il s'ouvre dans une fenêtre à côté. Relevez la référence puis cliquez sur « Ajouter ».</div></div>
+              <div class="epc-act"><button class="btn primary" data-epc="${main.url}">${icon('ext', 15)} Ouvrir à côté</button>${E.can('parts.write') ? html`<button class="btn" data-qadd>${icon('plus', 15)} Ajouter une référence</button>` : ''}</div></div>`; })()}
           ${groups.length ? groups.map(([l, items]) => html`<div class="lvl-h">${lvl(l)}<span class="small muted">${{ exacte: 'Correspondance par préfixe VIN ou code modèle (+ moteur)', compatible: 'Même moteur ou même modèle — vérifier les détails', probable: 'Indices partiels — à confirmer avant commande', universelle: 'Pièces sans restriction de véhicule' }[l]}</span></div>
             <div class="pgal">${items.map((x) => html`<div class="pg-card" data-part="${x.id}" tabindex="0">
               <div class="pg-img ${x.photo_url ? '' : 'ph'}">${x.photo_url ? html`<img src="${x.photo_url}" alt="${x.name}" loading="lazy">` : html`${icon(CAT_ICON[x.category] || 'package', 34)}<span>${x.category || 'Pièce'}</span>`}
@@ -438,7 +452,7 @@
       const lv = $('#learnv', res); lv && lv.addEventListener('click', () => E.vmodelForm({ brand: pf.brand, model: pf.model, vin_prefix: dc.normalized.slice(0, 8), code_prefix: pf.model_code || '', engine_code: pf.engine_code || '', fuel: pf.fuel || '', year_from: pf.year || '', year_to: pf.year || '' }, () => { E.toast('Modèle mémorisé : les prochains VIN identiques seront reconnus'); run(); }));
       const pq = $('#pq', res); pq && pq.addEventListener('input', E.debounce(() => { q = pq.value.trim(); run(); }, 350));
       const sv = $('#savev', res); sv && sv.addEventListener('click', () => E.busy(sv, async () => { try { await E.api(`/api/vehicles/${pf.vehicle_id}`, { method: 'PUT', body: { model_code: (!pf.vehicle_has.model_code && dc.model_code) || undefined, engine_code: (!pf.vehicle_has.engine_code && dc.engine_code) || undefined } }); E.toast('Véhicule mis à jour'); run(); } catch (e) { E.error(e); } }));
-      res.onclick = (e) => { const c = e.target.closest('[data-cat]'); if (c) { cat = c.dataset.cat; run(); return; } const pc = e.target.closest('[data-part]'); if (pc) E.partView(+pc.dataset.part, { vehicle: veh, onChange: run }); };
+      res.onclick = (e) => { const ep = e.target.closest('[data-epc]'); if (ep) { e.preventDefault(); E.openBeside(ep.dataset.epc); return; } if (e.target.closest('[data-qadd]')) { quickAdd(pf, run); return; } const c = e.target.closest('[data-cat]'); if (c) { cat = c.dataset.cat; run(); return; } const pc = e.target.closest('[data-part]'); if (pc) E.partView(+pc.dataset.part, { vehicle: veh, onChange: run }); };
     };
     $('#go', p).addEventListener('click', () => { vehicle = vin.value.trim() && vehicle && vehicle.vin !== vin.value.trim() ? null : vehicle; run(); });
     vin.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); vehicle = vehicle && vehicle.vin === vin.value.trim() ? vehicle : null; if (!vehicle) vl.setValue('', ''); run(); } });
